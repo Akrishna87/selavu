@@ -8,7 +8,9 @@ object Money {
      * Returns null for anything that isn't a positive amount with at most two decimals.
      */
     fun parse(text: String): Long? {
-        val cleaned = text.filter { it.isDigit() || it == '.' }
+        // "1.5E+05", as spreadsheets shorten long numbers, isn't 1.505; and the dot of "Rs." isn't a decimal point.
+        if (EXPONENT in text) return null
+        val cleaned = text.replace(ABBREVIATION, "").filter { it.isDigit() || it == '.' }
         if (cleaned.isEmpty() || cleaned.count { it == '.' } > 1) return null
         val whole = cleaned.substringBefore('.')
         val fraction = cleaned.substringAfter('.', "")
@@ -16,6 +18,9 @@ object Money {
         val units = (whole.ifEmpty { "0" }).toLong() * 100 + fraction.padEnd(2, '0').ifEmpty { "0" }.toLong()
         return units.takeIf { it > 0 }
     }
+
+    private val EXPONENT = Regex("\\d[eE][+-]?\\d")
+    private val ABBREVIATION = Regex("\\p{L}\\.")
 
     /** The amount as it would be typed back into the amount box, e.g. "250" or "99.5". */
     fun plain(amount: Long): String {
@@ -43,23 +48,6 @@ object Money {
             else -> ""
         }
         return "$prefix$currency$number"
-    }
-
-    /** Short form for chart axes: "₹1.2L", "₹45k", "$3.4M". */
-    fun compact(amount: Long, currency: String): String {
-        val whole = abs(amount) / 100.0
-        fun one(v: Double) = if (v >= 10) "${v.toLong()}" else String.format(java.util.Locale.US, "%.1f", v).removeSuffix(".0")
-        val body = if (currency == "₹") when {
-            whole >= 1_00_00_000 -> one(whole / 1_00_00_000) + "Cr"
-            whole >= 1_00_000 -> one(whole / 1_00_000) + "L"
-            whole >= 1_000 -> one(whole / 1_000) + "k"
-            else -> "${whole.toLong()}"
-        } else when {
-            whole >= 1_000_000 -> one(whole / 1_000_000) + "M"
-            whole >= 1_000 -> one(whole / 1_000) + "k"
-            else -> "${whole.toLong()}"
-        }
-        return (if (amount < 0) "−" else "") + currency + body
     }
 
     private fun group(digits: String, indian: Boolean): String {

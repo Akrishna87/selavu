@@ -34,7 +34,9 @@ import io.github.akrishna87.selavu.core.weekStart
 import io.github.akrishna87.selavu.data.BillReminderWorker
 import io.github.akrishna87.selavu.data.Store
 import java.time.LocalDate
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -59,6 +61,8 @@ sealed interface Screen {
 class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val store = Store(app)
     private val saveLock = Mutex()
+    /** Not viewModelScope, which is cancelled when the app is closed: a change made just before that must still be saved. */
+    private val saveScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private val _ledger = MutableStateFlow<Ledger?>(null)
     /** Null until the file has been read. */
@@ -107,6 +111,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     // --- Navigation
 
     fun open(s: Screen) {
+        // The launcher shortcut can ask for the form that's already open; a second one would save the entry twice.
+        if (s == screen) return
         stack = if (s == Screen.Home || s == Screen.Reports || s == Screen.Settings) listOf(s) else stack + s
     }
 
@@ -125,11 +131,32 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (next == current) return
         _ledger.value = next
         // Each save writes the newest ledger, so saves that finish out of order can't lose a change.
-        viewModelScope.launch(Dispatchers.IO) { saveLock.withLock { store.save(_ledger.value ?: next) } }
+        saveScope.launch {
+            try {
+                saveLock.withLock { store.save(_ledger.value ?: next) }
+            } catch (e: Exception) {
+                message = "Couldn't save your last change. Is the phone's storage full?"
+            }
+        }
     }
 
-    /** Logs recurring items that have come due; called on start and whenever the app is shown. */
-    fun refreshRecurring() = update { it.logDueRecurring(LocalDate.now()) }
+    /** Logs recurring items that have come due. */
+    private fun refreshRecurring() = update { it.logDueRecurring(LocalDate.now()) }
+
+    private var today = LocalDate.now()
+
+    /**
+     * Called whenever the app is shown. If the day has changed since, a period that held the old
+     * today moves on to the new one, so "today" left open overnight doesn't date entries yesterday.
+     */
+    fun onShown() {
+        val now = LocalDate.now()
+        if (now != today) {
+            if (today in period()) anchor = now
+            today = now
+        }
+        refreshRecurring()
+    }
 
     fun saveTransaction(tx: Transaction, repeat: Repeat) = update { it.save(tx, repeat, LocalDate.now()) }
     fun deleteTransaction(id: String) = update { it.delete(id) }
@@ -209,7 +236,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val tables = try {
                 withContext(Dispatchers.IO) {
                     uris.flatMap { uri ->
-                        val bytes = resolver.openInputStream(uri)!!.use { it.readBytes() }
+                        val bytes = resolver.openInputStream(uri)!!.use { Xlsx.readAtMost(it, Xlsx.MAX_BYTES) }
                         // A workbook is a zip file: it starts with "PK".
                         if (bytes.size > 2 && bytes[0] == 'P'.code.toByte() && bytes[1] == 'K'.code.toByte()) {
                             Xlsx.read(bytes).map { it.second }

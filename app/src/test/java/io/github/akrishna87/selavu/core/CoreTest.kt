@@ -34,11 +34,11 @@ class MoneyTest {
         assertEquals("250.5", Money.plain(25050))
     }
 
-    @Test fun compactAmounts() {
-        assertEquals("₹1.2L", Money.compact(1_20_000_00, "₹"))
-        assertEquals("₹45k", Money.compact(45_000_00, "₹"))
-        assertEquals("₹800", Money.compact(800_00, "₹"))
-        assertEquals("$3.4M", Money.compact(3_400_000_00, "$"))
+    @Test fun doesNotMisreadSpreadsheetNumbers() {
+        assertNull(Money.parse("1E+05"))
+        assertNull(Money.parse("1.5e5"))
+        assertEquals(25_00L, Money.parse("Rs.25"))
+        assertEquals(250_00L, Money.parse("250 INR"))
     }
 }
 
@@ -216,6 +216,51 @@ class CsvTest {
     }
 }
 
+class ImportTest {
+    private val today = LocalDate.of(2026, 10, 17)
+    private fun fare(id: String, account: String = DEFAULT_ACCOUNT) = Transaction(id, TxType.EXPENSE, 20_00, "transport", today, "Bus", accountId = account)
+
+    @Test fun entriesThatLookAlikeAreAllRestored() {
+        val csv = Csv.export(Ledger(transactions = listOf(fare("a"), fare("b"))))
+        val back = Csv.import(Ledger(), csv)
+        assertEquals(2, back.added)
+        assertEquals(0, Csv.import(back.ledger, csv).added)
+        // With one of them already here, only the other is added.
+        assertEquals(1, Csv.import(Ledger(transactions = listOf(fare("a"))), csv).added)
+    }
+
+    @Test fun accountsWithTheSameNameInTwoCurrenciesStayApart() {
+        val accounts = listOf(Account(DEFAULT_ACCOUNT, "Cash", AccountType.CASH, "₹"), Account("usd", "Cash", AccountType.CASH, "$"))
+        val csv = Csv.export(Ledger(accounts = accounts, transactions = listOf(fare("b", "usd"))))
+        assertEquals(1, Csv.import(Ledger(accounts = accounts, transactions = listOf(fare("a"))), csv).added)
+    }
+
+    @Test fun restoringOnANewPhoneBringsBackTheOpeningBalance() {
+        val old = Ledger(accounts = listOf(Account(DEFAULT_ACCOUNT, "Cash", AccountType.CASH, "₹", 5_000_00)), transactions = listOf(fare("a")))
+        val tables = Xlsx.read(Backup.workbook(old)).map { it.second }
+        val back = Backup.import(Ledger(), tables).ledger
+        assertEquals(4_980_00L, back.balance(DEFAULT_ACCOUNT))
+        assertEquals(1, back.accounts.size)
+        // An account that's in use keeps its own.
+        val used = Ledger(transactions = listOf(fare("z").copy(amount = 1_00)))
+        assertEquals(0L, Backup.import(used, tables).ledger.account(DEFAULT_ACCOUNT)!!.opening)
+    }
+
+    @Test fun aQuoteInsideAFieldIsText() {
+        assertEquals(listOf(listOf("a", "12\" pizza", "b"), listOf("c")), Csv.parse("a,12\" pizza,b\nc"))
+    }
+
+    @Test fun refusesFilesThatUnpackHuge() {
+        val out = java.io.ByteArrayOutputStream()
+        java.util.zip.ZipOutputStream(out).use { z ->
+            z.putNextEntry(java.util.zip.ZipEntry("xl/workbook.xml"))
+            repeat(60) { z.write(ByteArray(1_000_000)) }
+            z.closeEntry()
+        }
+        assertTrue(runCatching { Xlsx.read(out.toByteArray()) }.exceptionOrNull() is IllegalArgumentException)
+    }
+}
+
 class AccountsTest {
     private val today = LocalDate.of(2026, 10, 27)
     private val inr = Account("hdfc", "HDFC", AccountType.BANK, "₹", 10_000_00)
@@ -318,6 +363,13 @@ class AccountsTest {
         val several = base.setMainCurrency("$")
         assertEquals("$", several.settings.currency)
         assertEquals("₹", several.account("hdfc")!!.currency)
+    }
+
+    @Test fun mainCurrencyFollowsItsLastAccount() {
+        // The only account becomes a dollar one: Home must open on dollars, not on an empty ₹ group.
+        val one = Ledger()
+        assertEquals("$", one.saveAccount(one.accounts.single().copy(currency = "$")).settings.currency)
+        assertEquals("₹", base.saveAccount(inr.copy(currency = "$")).settings.currency)
     }
 
     @Test fun lastAccountIsPreselected() {

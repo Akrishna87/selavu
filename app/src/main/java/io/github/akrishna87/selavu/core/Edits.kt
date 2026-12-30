@@ -69,9 +69,13 @@ fun Ledger.deleteCategory(categoryId: String, moveTo: String): Ledger {
 
 fun Ledger.usage(categoryId: String): Int = transactions.count { it.categoryId == categoryId }
 
-fun Ledger.saveAccount(account: Account): Ledger =
-    if (accounts.any { it.id == account.id }) copy(accounts = accounts.map { if (it.id == account.id) account else it })
-    else copy(accounts = accounts + account)
+/** Adds or changes an account. If that leaves none in the main currency, the account's becomes the main one. */
+fun Ledger.saveAccount(account: Account): Ledger {
+    if (accounts.none { it.id == account.id }) return copy(accounts = accounts + account)
+    val next = accounts.map { if (it.id == account.id) account else it }
+    val main = if (next.any { it.currency == settings.currency }) settings.currency else account.currency
+    return copy(accounts = next, settings = settings.copy(currency = main))
+}
 
 /** How many entries (including transfers in or out) and repeats use an account. */
 fun Ledger.accountUsage(accountId: String): Int =

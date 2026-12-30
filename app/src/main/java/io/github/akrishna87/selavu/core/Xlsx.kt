@@ -2,6 +2,7 @@ package io.github.akrishna87.selavu.core
 
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.InputStream
 import java.math.BigDecimal
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
@@ -17,6 +18,11 @@ import org.w3c.dom.Element
  */
 object Xlsx {
     const val MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+    /** A spreadsheet of a household's money is tiny; anything bigger is refused before it fills the memory. */
+    const val MAX_BYTES = 50_000_000
+    /** Columns read from a sheet; ours have ten. */
+    private const val MAX_COLUMNS = 100
 
     /** A sheet's name and its rows; the first row is the header. A cell is text, a number, or null. */
     data class Sheet(val name: String, val rows: List<List<Any?>>)
@@ -120,6 +126,7 @@ object Xlsx {
                 val ref = c.getAttribute("r")
                 val col = if (ref.isNotEmpty()) columnIndex(ref) else next
                 next = col + 1
+                if (col !in 0 until MAX_COLUMNS) continue
                 val v = elements(c, "v").firstOrNull()?.textContent ?: ""
                 cells[col] = when (c.getAttribute("t")) {
                     "s" -> v.toIntOrNull()?.let { shared.getOrNull(it) } ?: ""
@@ -142,19 +149,29 @@ object Xlsx {
 
     private fun unzip(bytes: ByteArray): Map<String, ByteArray> {
         val files = mutableMapOf<String, ByteArray>()
-        var total = 0L
+        var total = 0
         ZipInputStream(ByteArrayInputStream(bytes)).use { zip ->
             while (true) {
                 val e = zip.nextEntry ?: break
                 if (e.isDirectory) continue
-                val data = zip.readBytes()
+                val data = readAtMost(zip, MAX_BYTES - total)
                 total += data.size
-                // A spreadsheet of a household's money is tiny; refuse anything that unpacks huge.
-                require(total < 50_000_000) { "The file is too large" }
                 files[e.name.removePrefix("/")] = data
             }
         }
         return files
+    }
+
+    /** Everything left in [input], or an error as soon as it goes over [limit] bytes. */
+    fun readAtMost(input: InputStream, limit: Int): ByteArray {
+        val out = ByteArrayOutputStream()
+        val buffer = ByteArray(8192)
+        while (true) {
+            val n = input.read(buffer)
+            if (n < 0) return out.toByteArray()
+            require(out.size() + n <= limit) { "The file is too large" }
+            out.write(buffer, 0, n)
+        }
     }
 
     private fun parse(xml: ByteArray): Element {

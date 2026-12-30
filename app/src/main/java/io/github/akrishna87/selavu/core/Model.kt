@@ -138,6 +138,9 @@ data class Ledger(
 /** Common currencies offered when choosing one; any other symbol can be typed. */
 object Currencies {
     val common = listOf("₹", "$", "€", "£", "¥", "AED ", "S$", "RM ", "A$", "C$", "SAR ", "QAR ")
+
+    /** A currency as typed or as written in a file ("AED") to the symbol the app uses ("AED "). */
+    fun symbol(text: String): String = common.firstOrNull { it.trim() == text.trim() } ?: text.trim()
 }
 
 object CategoryColors {

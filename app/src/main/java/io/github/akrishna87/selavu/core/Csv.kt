@@ -58,8 +58,8 @@ object Csv {
     /**
      * Adds the rows of a CSV in the format [export] writes. Categories are matched by name and
      * accounts by name and currency, and either is created when missing; rows already in the
-     * ledger (same date, type, category, amount, account and note) are skipped, so importing the
-     * same file twice adds nothing. Rows without an account go into the main currency's first one.
+     * ledger (the same in every column) are skipped, so importing the same file twice adds
+     * nothing. Each entry here accounts for one row: two bus fares alike on one day both count. Rows without an account go into the main currency's first one.
      */
     fun import(ledger: Ledger, text: String, id: () -> String = ::newId): Imported =
         importRows(ledger, parse(text.removePrefix("\uFEFF")), id)
@@ -91,11 +91,12 @@ object Csv {
                 val c = cur?.let { want -> accounts.firstOrNull { it.currency.trim() == want }?.currency } ?: ledger.settings.currency
                 accounts.firstOrNull { it.currency == c }?.let { return it }
             }
-            val symbol = cur?.let { want -> Currencies.common.firstOrNull { it.trim() == want } ?: want } ?: ledger.settings.currency
+            val symbol = cur?.let(Currencies::symbol) ?: ledger.settings.currency
             return Account(id(), name.ifEmpty { "Imported" }, AccountType.OTHER, symbol).also { accounts = accounts + it }
         }
 
-        val seen = ledger.transactions.map { key(it, ledger.category(it.categoryId)?.name ?: "", ledger.account(it.accountId)?.name ?: "") }.toMutableSet()
+        val here = ledger.transactions.groupingBy { key(it, ledger.category(it.categoryId)?.name ?: "", ledger.account(it.accountId), ledger.account(it.toAccountId)) }
+            .eachCount().toMutableMap()
         val added = mutableListOf<Transaction>()
         var skipped = 0
         var failed = 0
@@ -129,7 +130,9 @@ object Csv {
                 Transaction(id(), type, amount, cat.id, date, note, accountId = account.id)
             }
             val catName = categories.firstOrNull { it.id == tx.categoryId }?.name ?: ""
-            if (!seen.add(key(tx, catName, account.name))) { skipped++; continue }
+            val key = key(tx, catName, account, accounts.firstOrNull { it.id == tx.toAccountId })
+            val left = here[key] ?: 0
+            if (left > 0) { here[key] = left - 1; skipped++; continue }
             added += tx
         }
         return Imported(
@@ -145,9 +148,10 @@ object Csv {
     fun date(text: String): LocalDate? = runCatching { LocalDate.parse(text) }.getOrNull()
         ?: text.toDoubleOrNull()?.toLong()?.takeIf { it in 20_000..80_000 }?.let { LocalDate.of(1899, 12, 30).plusDays(it) }
 
-    private fun key(t: Transaction, categoryName: String, accountName: String) =
-        listOf(t.date.toString(), t.type.name, categoryName.lowercase(), t.amount.toString(), accountName.lowercase(), t.note.trim())
-            .joinToString("\u0000")
+    private fun key(t: Transaction, categoryName: String, from: Account?, to: Account?): List<Any?> = listOf(
+        t.date, t.type, categoryName.lowercase(), t.amount, t.note.trim(),
+        from?.name?.lowercase(), from?.currency?.trim(), to?.name?.lowercase(), to?.currency?.trim(), if (to != null) t.toAmount else null,
+    )
 
     private fun quote(s: String): String =
         if (s.any { it == ',' || it == '"' || it == '\n' || it == '\r' } || s.startsWith(" ") || s.endsWith(" "))
@@ -168,7 +172,8 @@ object Csv {
                     if (i + 1 < text.length && text[i + 1] == '"') { field.append('"'); i++ } else quoted = false
                 } else field.append(c)
             } else when (c) {
-                '"' -> quoted = true
+                // Only a quote that starts a field opens a quoted one: 12" is just text.
+                '"' -> if (field.isEmpty()) quoted = true else field.append(c)
                 ',' -> { row.add(field.toString()); field.clear() }
                 '\r' -> {}
                 '\n' -> { row.add(field.toString()); field.clear(); rows.add(row); row = mutableListOf() }

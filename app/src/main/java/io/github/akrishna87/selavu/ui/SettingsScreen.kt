@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -276,7 +275,7 @@ private fun BudgetDialog(ledger: Ledger, currency: String, onDismiss: () -> Unit
 @Composable
 private fun CurrencyDialog(current: String, inUse: List<String>?, onDismiss: () -> Unit, onSave: (String) -> Unit) {
     var text by rememberSaveable { mutableStateOf(current) }
-    Alert("Main currency", "Save", onConfirm = { onSave(text.ifBlank { current }) }, onDismiss = onDismiss) {
+    Alert("Main currency", "Save", onConfirm = { onSave(Currencies.symbol(text.ifBlank { current })) }, onDismiss = onDismiss) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if (inUse != null) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -419,9 +418,12 @@ fun AccountDialog(
         onConfirm = {
             val v = Money.parse(openingText) ?: 0
             val card = type == AccountType.CARD
+            // Left as it was, it keeps its sign: a card can be in credit and a bank account overdrawn.
+            val untouched = existing != null && (existing.type == AccountType.CARD) == card && v == kotlin.math.abs(existing.opening)
             onSave(
                 (existing ?: Account(newId(), "", type, currency)).copy(
-                    name = name.trim(), type = type, currency = currency, opening = if (card) -v else v,
+                    name = name.trim(), type = type, currency = Currencies.symbol(currency),
+                    opening = if (untouched) existing!!.opening else if (card) -v else v,
                     limit = if (card) Money.parse(limitText) ?: 0 else 0,
                     statementDay = if (card) day(statementText) else null,
                     dueDay = if (card) day(dueText) else null,
@@ -437,11 +439,14 @@ fun AccountDialog(
             }
             Text("Currency", style = MaterialTheme.typography.bodySmall, color = palette.secondaryLabel)
             CurrencyPicker(currency) { currency = it }
+            // Once there are entries, this is the balance before them, not the one now.
+            val openingLabel = if (type == AccountType.CARD) (if (existing == null) "Amount owed now" else "Owed at the start")
+            else if (existing == null) "Balance now" else "Opening balance"
             WellField(
                 openingText, { v -> openingText = v.filter { it.isDigit() || it == '.' }.take(14) },
-                if (type == AccountType.CARD) "Amount owed now" else "Balance now",
+                openingLabel,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), prefix = currency,
-                label = if (type == AccountType.CARD) "Amount owed now" else "Balance now",
+                label = openingLabel,
             )
             if (type == AccountType.CARD) {
                 WellField(
@@ -540,7 +545,7 @@ fun CategoriesScreen(vm: AppViewModel, ledger: Ledger, padding: PaddingValues) {
     deleting?.let { c ->
         val others = ledger.categories(c.type).filter { it.id != c.id }
         var moveTo by remember(c.id) { mutableStateOf(others.firstOrNull { it.name.startsWith("Other") }?.id ?: others.first().id) }
-        val used = ledger.usage(c.id)
+        val used = ledger.usage(c.id) + ledger.recurring.count { it.categoryId == c.id }
         AlertDialog(
             onDismissRequest = { deleting = null },
             containerColor = palette.card,
@@ -624,7 +629,7 @@ fun RepeatingScreen(vm: AppViewModel, ledger: Ledger, padding: PaddingValues) {
                                         style = MaterialTheme.typography.bodyLarge, color = palette.label,
                                     )
                                     Text(
-                                        "${Money.format(r.amount, ledger.settings.currency)}, ${r.repeat.label.lowercase()}. Next on ${shortDate(r.nextDate, today)}",
+                                        "${Money.format(r.amount, ledger.account(r.accountId)?.currency ?: ledger.settings.currency)}, ${r.repeat.label.lowercase()}. Next on ${shortDate(r.nextDate, today)}",
                                         style = MaterialTheme.typography.bodySmall, color = palette.secondaryLabel,
                                     )
                                 }

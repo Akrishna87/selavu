@@ -75,8 +75,9 @@ object Backup {
 
     /**
      * Adds what [tables] hold: accounts first (so entries find them), then budgets, then entries.
-     * Accounts already here (same name and currency) are kept as they are; a budget replaces the
-     * one for its currency; entries already here are skipped.
+     * Accounts already here (same name and currency) are kept as they are, unless nothing has been
+     * put in them yet, like the Cash account of a new phone; a budget replaces the one for its
+     * currency; entries already here are skipped.
      */
     fun import(ledger: Ledger, tables: List<List<List<String>>>, id: () -> String = ::newId): Result {
         var l = ledger
@@ -92,19 +93,20 @@ object Backup {
             rows.drop(1).forEach { r ->
                 val name = r.at("name")
                 if (name.isEmpty()) return@forEach
-                val currency = symbol(r.at("currency").ifEmpty { l.settings.currency.trim() })
-                if (l.accounts.any { it.name.equals(name, ignoreCase = true) && it.currency.trim() == currency.trim() }) return@forEach
+                val currency = Currencies.symbol(r.at("currency").ifEmpty { l.settings.currency })
+                val here = l.accounts.firstOrNull { it.name.equals(name, ignoreCase = true) && it.currency.trim() == currency.trim() }
+                if (here != null && (here.opening != 0L || l.accountUsage(here.id) > 0)) return@forEach
                 val type = AccountType.entries.firstOrNull { it.label.equals(r.at("type"), ignoreCase = true) || it.name.equals(r.at("type"), ignoreCase = true) }
                     ?: AccountType.OTHER
                 val opening = r.at("opening balance").let { t -> Money.parse(t)?.let { if (t.trim().startsWith("-") || t.trim().startsWith("−")) -it else it } } ?: 0
-                l = l.saveAccount(
-                    Account(
-                        id(), name, type, currency, opening,
-                        limit = Money.parse(r.at("credit limit")) ?: 0,
-                        statementDay = r.at("statement day").toDoubleOrNull()?.toInt()?.takeIf { it in 1..31 },
-                        dueDay = r.at("due day").toDoubleOrNull()?.toInt()?.takeIf { it in 1..31 },
-                    ),
+                val account = Account(
+                    here?.id ?: id(), here?.name ?: name, type, here?.currency ?: currency, opening,
+                    limit = Money.parse(r.at("credit limit")) ?: 0,
+                    statementDay = r.at("statement day").toDoubleOrNull()?.toInt()?.takeIf { it in 1..31 },
+                    dueDay = r.at("due day").toDoubleOrNull()?.toInt()?.takeIf { it in 1..31 },
                 )
+                if (account == here) return@forEach
+                l = l.saveAccount(account)
                 accountsAdded++
             }
         }
@@ -114,7 +116,7 @@ object Backup {
             fun List<String>.at(name: String) = h.indexOf(name).takeIf { it >= 0 }?.let { getOrNull(it)?.trim() }.orEmpty()
             rows.drop(1).forEach { r ->
                 val amount = Money.parse(r.at("amount")) ?: return@forEach
-                val currency = symbol(r.at("currency").ifEmpty { l.settings.currency.trim() })
+                val currency = Currencies.symbol(r.at("currency").ifEmpty { l.settings.currency })
                 val period = if (r.at("period").lowercase().startsWith("week")) BudgetPeriod.WEEKLY else BudgetPeriod.MONTHLY
                 l = l.copy(settings = l.settings.copy(budgets = l.settings.budgets + (currency to Budget(amount, period))))
                 budgetsSet++
@@ -129,7 +131,4 @@ object Backup {
         }
         return Result(l, entries, accountsAdded, budgetsSet, unrecognised)
     }
-
-    /** A currency as written in a file ("AED") back to the symbol the app uses ("AED "). */
-    private fun symbol(text: String): String = Currencies.common.firstOrNull { it.trim() == text.trim() } ?: text.trim()
 }

@@ -15,6 +15,7 @@ import io.github.akrishna87.selavu.core.Settings
 import io.github.akrishna87.selavu.core.Transaction
 import io.github.akrishna87.selavu.core.TxType
 import java.io.File
+import java.io.FileOutputStream
 import java.time.LocalDate
 import org.json.JSONArray
 import org.json.JSONObject
@@ -22,7 +23,8 @@ import org.json.JSONObject
 /**
  * Keeps the whole ledger in one JSON file in the app's private storage. Writes go to a
  * temporary file that then replaces the real one, so a crash mid-save can't corrupt it.
- * The previous version is kept as a backup and used if the main file can't be read.
+ * The previous version is kept as a backup and used if the main file can't be read; one that
+ * can't be read is set aside, so the next save doesn't replace it or the backup with it.
  */
 class Store(context: Context) {
     private val file = File(context.filesDir, "ledger.json")
@@ -35,6 +37,7 @@ class Store(context: Context) {
                 return decode(JSONObject(f.readText()))
             } catch (e: Exception) {
                 Log.w("Selavu", "Couldn't read ${f.name}", e)
+                f.renameTo(File(f.parentFile, "unreadable-${f.name}"))
             }
         }
         return Ledger()
@@ -43,7 +46,10 @@ class Store(context: Context) {
     @Synchronized
     fun save(ledger: Ledger) {
         val tmp = File(file.parentFile, "ledger.json.tmp")
-        tmp.writeText(encode(ledger).toString())
+        FileOutputStream(tmp).use {
+            it.write(encode(ledger).toString().toByteArray())
+            it.fd.sync() // On the disk before it replaces the last good copy, in case the phone loses power.
+        }
         if (file.exists()) file.copyTo(backup, overwrite = true)
         if (!tmp.renameTo(file)) {
             tmp.copyTo(file, overwrite = true)

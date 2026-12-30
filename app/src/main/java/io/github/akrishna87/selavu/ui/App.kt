@@ -43,8 +43,8 @@ import io.github.akrishna87.selavu.Screen
 fun SelavuApp(vm: AppViewModel, onExit: () -> Unit) {
     val ledger by vm.ledger.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
-    // Recurring items that came due while the app was in the background.
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.refreshRecurring() }
+    // Recurring items that came due, and a new day, while the app was in the background.
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.onShown() }
     LaunchedEffect(vm.message) {
         vm.message?.let {
             snackbar.showSnackbar(it)
