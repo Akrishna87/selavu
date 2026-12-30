@@ -73,6 +73,7 @@ by unit tests (`app/src/test`).
 ```
 
 The [workflow](.github/workflows/apk.yml) runs the unit tests, builds the APK, installs it on
-an Android 14 emulator and runs [`ci/smoke-test.sh`](ci/smoke-test.sh) (add an expense and an income,
+an Android 14 emulator and runs [`ci/smoke-test.sh`](ci/smoke-test.sh) (update from the last published
+build, add an expense and an income,
 a repeating entry, a budget, the reports, delete, restart, the shortcut), then publishes the APK with
 the test's screenshots as the `selavu-latest` release.

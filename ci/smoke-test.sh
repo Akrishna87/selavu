@@ -3,11 +3,13 @@
 # and an income, set up a repeating one, set a budget and see what's left, read the reports,
 # delete an entry, keep everything after the app is closed, add an account in another currency
 # that is kept as its own group, move money between currencies, and use the launcher shortcut.
-# Usage: smoke-test.sh <apk> <output dir>
+# Given the previous build too, first checks that this one installs over it and keeps its entries.
+# Usage: smoke-test.sh <apk> <output dir> [previous apk]
 set -euo pipefail
 
 APK="$1"
 OUT="$2"
+PREVIOUS="${3:-}"
 PKG=io.github.akrishna87.selavu
 HERE="$(cd "$(dirname "$0")" && pwd)"
 mkdir -p "$OUT"
@@ -68,9 +70,33 @@ expect() { has "$1" "$2" || fail "$3"; }
 hide_keyboard() { if adb shell dumpsys input_method | grep -q "mInputShown=true"; then adb shell input keyevent KEYCODE_BACK; sleep 1; fi; }
 
 adb wait-for-device
-adb install -r "$APK"
 adb shell settings put global hide_error_dialogs 1 || true
 adb logcat -c
+
+if [ -f "$PREVIOUS" ]; then
+  echo "--- Updating from the published build"
+  adb install "$PREVIOUS"
+  adb shell am start -W -n "$PKG/.MainActivity"
+  sleep 5
+  dump old
+  tap old "Expense"
+  sleep 2
+  adb shell input text 75
+  hide_keyboard
+  dump old
+  tap old "Save"
+  sleep 2
+  dump old
+  expect old 'text="−₹75"' "couldn't log an expense in the published build"
+  adb install -r "$APK" || fail "this build doesn't install over the published one"
+  adb shell am start -W -n "$PKG/.MainActivity"
+  sleep 5
+  dump updated
+  expect updated 'text="−₹75"' "entries were lost in the update"
+  adb uninstall "$PKG"
+  echo "PASS: updates the published build and keeps its entries"
+fi
+adb install -r "$APK"
 
 echo "--- Launching the app"
 adb shell am start -W -n "$PKG/.MainActivity"
@@ -343,6 +369,19 @@ tap home "Settings"
 sleep 2
 dump settings
 expect settings 'text="Card bill reminders"' "Settings has no card bill reminders once there's a card"
+# The switch is at the right end of the row, level with its title.
+read -r _ y1 _ y2 <<< "$(python3 "$HERE/find_text.py" "$OUT/settings.xml" "Card bill reminders" bounds)"
+adb shell input tap 928 $(((y1 + y2) / 2))
+sleep 2
+dump allow
+tap allow "Allow"
+for i in 1 2 3 4 5 6 7 8 9 10; do
+  adb logcat -d | grep -q "Worker result SUCCESS.*BillReminderWorker" && break
+  [ "$i" = 10 ] && fail "the card bill check didn't run"
+  sleep 2
+done
+echo "PASS: the card bill check runs"
+dump settings
 tap settings "Accounts"
 sleep 2
 dump accounts
