@@ -4,12 +4,14 @@
 # delete an entry, keep everything after the app is closed, add an account in another currency
 # that is kept as its own group, move money between currencies, and use the launcher shortcut.
 # Given the previous build too, first checks that this one installs over it and keeps its entries.
-# Usage: smoke-test.sh <apk> <output dir> [previous apk]
+# Given one signed with only the old public key too, checks that it can no longer replace this one.
+# Usage: smoke-test.sh <apk> <output dir> [previous apk] [old key apk]
 set -euo pipefail
 
 APK="$1"
 OUT="$2"
 PREVIOUS="${3:-}"
+OLD_KEY="${4:-}"
 PKG=io.github.akrishna87.selavu
 HERE="$(cd "$(dirname "$0")" && pwd)"
 mkdir -p "$OUT"
@@ -93,6 +95,11 @@ if [ -f "$PREVIOUS" ]; then
   sleep 5
   dump updated
   expect updated 'text="−₹75"' "entries were lost in the update"
+  if [ -f "$OLD_KEY" ]; then
+    said=$(adb install -r "$OLD_KEY" 2>&1) && fail "an APK signed with the old public key still installs over this one"
+    grep -q INSTALL_FAILED_UPDATE_INCOMPATIBLE <<< "$said" || fail "the old-key APK was refused for another reason: $said"
+    echo "PASS: refuses an update signed with the old public key"
+  fi
   adb uninstall "$PKG"
   echo "PASS: updates the published build and keeps its entries"
 fi
