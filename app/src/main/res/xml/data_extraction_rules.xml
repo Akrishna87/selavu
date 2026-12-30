@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 12+: the phone's cloud backup may hold the ledger only when it's encrypted with the
+     screen lock. Moving straight to a new phone isn't restricted. -->
+<data-extraction-rules>
+    <cloud-backup disableIfNoEncryptionCapabilities="true">
+        <include domain="file" path="." />
+    </cloud-backup>
+</data-extraction-rules>
