@@ -114,10 +114,6 @@ fun systemColor(argb: Long, dark: Boolean): Color {
 @Composable
 fun categoryColor(argb: Long): Color = systemColor(argb, palette.dark)
 
-/** Spending is shown in the ordinary text colour, as Apple's apps show money; income in green. */
-@Composable
-fun amountColor(isExpense: Boolean): Color = if (isExpense) palette.label else palette.green
-
 // Apple's text styles: Large Title 34, Title 2 22, Headline 17 semibold, Body 17,
 // Subheadline 15, Footnote 13, Caption 12, with SF's slightly tight tracking.
 private fun t(size: Int, weight: FontWeight = FontWeight.Normal, tracking: Double = -0.2) =
